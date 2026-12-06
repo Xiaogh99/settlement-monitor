@@ -1,0 +1,6 @@
+﻿id,scope,scope_value,project,type,threshold,message
+R001,ROLE,REF,,MIN-COUNT,3,基准点不少于3个 (9.2.1)
+R002,SECTION,S01,DH,MIN-COUNT,5,每断面深层水平位移点不少于5个 (5.3.1)
+R003,SECTION,S01,HD,MAX-GAP,50,断面间距不大于50m (5.3.1)
+R004,PHASE,C,WL,MIN-COUNT,3,建设期水位点不少于3个 (4.0.7)
+R005,ALL,,VD,MIN-COUNT,2,竖向位移监测点不少于2个

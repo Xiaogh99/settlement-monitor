@@ -15,29 +15,87 @@
 (defun sm:block-path (blockname)
   (strcat *sm:block-dir* "/" blockname ".dwg"))
 
-(defun sm:block-attrs (obj / out)
+;; Lee-Mac style: open the source drawing with ObjectDBX and copy the NAMED
+;; block definition into the current drawing once, then insert by name.
+(defun sm:dbx-open (dwg / dbx ver r)
+  (setq ver (atoi (getvar "ACADVER")))
+  (setq dbx
+    (vlax-create-object
+      (if (< ver 16) "ObjectDBX.AxDbDocument"
+        (strcat "ObjectDBX.AxDbDocument." (itoa ver)))))
+  (setq r (vl-catch-all-apply 'vla-open (list dbx dwg)))
+  (if (vl-catch-all-error-p r)
+    (progn (vlax-release-object dbx) nil)
+    dbx))
+
+(defun sm:import-block (doc name / dbx src dest r)
+  (if (not (tblsearch "BLOCK" name))
+    (progn
+      (setq dbx (sm:dbx-open (sm:block-path name)))
+      (if dbx
+        (progn
+          (setq src (vl-catch-all-apply 'vla-item
+                      (list (vla-get-Blocks dbx) name)))
+          (if (not (vl-catch-all-error-p src))
+            (progn
+              (setq dest (vla-get-Blocks doc))
+              (setq r (vl-catch-all-apply 'vlax-invoke
+                        (list dbx 'CopyObjects (list src) dest)))))
+          (vlax-release-object dbx)))))
+  (tblsearch "BLOCK" name))
+
+;; XData is the reliable fallback when a block definition carries no live
+;; attributes (common with DWG-imported definitions in Civil 3D).
+(defun sm:as-string (v)
+  (if (= (type v) 'STR) v ""))
+
+(defun sm:xdata-set (obj key val / en ed)
+  (setq en (vlax-vla-object->ename obj))
+  (regapp key)
+  (setq ed (entget en))
+  (entmod
+    (append ed
+      (list (list -3 (list key (cons 1000 (sm:as-string val)))))))
+  T)
+
+(defun sm:xdata-get (obj key / xd)
+  (setq xd (assoc -3 (entget (vlax-vla-object->ename obj) (list key))))
+  (sm:as-string (cdr (assoc 1000 (cdr (assoc key (cdr xd)))))))
+
+(defun sm:block-attrs (obj / out atts)
   (setq out nil)
-  (foreach a (vlax-invoke obj 'GetAttributes)
-    (setq out (cons (cons (strcase (vla-get-TagString a))
-                          (vla-get-TextString a)) out)))
+  (setq atts (vlax-invoke obj 'GetAttributes))
+  (if atts
+    (foreach a atts
+      (setq out (cons (cons (strcase (vla-get-TagString a))
+                            (sm:as-string (vla-get-TextString a))) out))))
+  (if (= (length out) 0)
+    (setq out
+      (list (cons "ID" (sm:xdata-get obj "SM_ID"))
+            (cons "PROJECTS" (sm:xdata-get obj "SM_PROJECTS")))))
   (reverse out))
 
-(defun sm:block-set-attrs (obj attrs / tag val)
-  (foreach a (vlax-invoke obj 'GetAttributes)
-    (setq tag (strcase (vla-get-TagString a))
-          val (cdr (assoc tag attrs)))
-    (if val (vla-put-TextString a val)))
+(defun sm:block-set-attrs (obj attrs / tag val atts)
+  (setq atts (vlax-invoke obj 'GetAttributes))
+  (if atts
+    (foreach a atts
+      (setq tag (strcase (vla-get-TagString a))
+            val (cdr (assoc tag attrs)))
+      (if val (vla-put-TextString a val))))
+  (sm:xdata-set obj "SM_ID" (cdr (assoc "ID" attrs)))
+  (sm:xdata-set obj "SM_PROJECTS" (cdr (assoc "PROJECTS" attrs)))
   T)
 
 (defun sm:block-insert (doc blockname layer pt attrs / ms obj result)
-  (setq ms (vla-get-ModelSpace doc))
   (setq result
     (vl-catch-all-apply
       '(lambda ()
          (sm:ensure-layer doc layer)
+         (sm:import-block doc blockname)
+         (setq ms (vla-get-ModelSpace doc))
          (setq obj (vla-InsertBlock ms (vlax-3d-point pt)
-                     (sm:block-path blockname) 1.0 1.0 1.0 0.0))
-         (vla-put-Layer obj layer)
+                     blockname 1.0 1.0 1.0 0.0))
+         (vl-catch-all-apply 'vla-put-Layer (list obj layer))
          (sm:block-set-attrs obj attrs)
          obj)))
   (if (vl-catch-all-error-p result) nil result))
@@ -81,7 +139,10 @@
 (defun sm:count-by-project (doc / counts obj atts projects)
   (setq counts nil)
   (foreach obj (sm:block-references doc)
-    (setq atts (sm:block-attrs obj)
-          projects (sm:split (or (cdr (assoc *sm:attr-projects* atts)) "") *sm:sep*))
-    (foreach p projects (setq counts (sm:count-inc counts p))))
+    (if (wcmatch (sm:block-name obj) "SM-*")
+      (progn
+        (setq atts (sm:block-attrs obj)
+              projects (sm:split (sm:as-string (cdr (assoc *sm:attr-projects* atts))) *sm:sep*))
+        (foreach p projects
+          (if (/= p "") (setq counts (sm:count-inc counts p)))))))
   counts)

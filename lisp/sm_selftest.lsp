@@ -37,7 +37,12 @@
       (if (= (type violations) 'LIST)
         (foreach v violations (write-line v f)))))
   (close f)
+
+
   (princ "\nSM self-test written to C:/Users/xiao/AppData/Local/Temp/sm_gui_result.txt")
   (princ))
 
 (sm:selftest)
+
+;; Run the CAD integration test through the known-working debug entry point.
+(load "C:/Users/xiao/projects/settlement-monitor/lisp/sm_integration_test.lsp")

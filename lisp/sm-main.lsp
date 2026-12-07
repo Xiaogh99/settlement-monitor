@@ -32,22 +32,24 @@
             *sm:index* (sm:build-index pts))))
   *sm:points*)
 
-;; SMIMPORT --- read CSV, render blocks, validate, build the index.
-(defun c:SMIMPORT (/ path doc pts idx rules violations)
-  (setq path (getfiled "Select point CSV" *sm:point-csv* "csv" 0))
-  (if path
+;; Non-interactive import, also used by scripts and the self-test.
+(defun sm:import-from (path / doc pts idx rules violations)
+  (setq pts (sm:points-read path))
+  (if (= (length pts) 0)
+    (princ "\nNo valid point rows found.")
     (progn
-      (setq pts (sm:points-read path))
-      (if (= (length pts) 0)
-        (princ "\nNo valid point rows found.")
-        (progn
-          (setq doc (sm:acad-doc)
-                idx (sm:build-index pts))
-          (princ (strcat "\nRendered " (itoa (sm:render-points doc pts)) " blocks."))
-          (setq *sm:points* pts *sm:index* idx)
-          (setq rules (sm:rules-read *sm:rule-csv*)
-                violations (sm:validate pts rules))
-          (sm:print-violations violations)))))
+      (setq doc (sm:acad-doc)
+            idx (sm:build-index pts))
+      (princ (strcat "\nRendered " (itoa (sm:render-points doc pts)) " blocks."))
+      (setq *sm:points* pts *sm:index* idx)
+      (setq rules (sm:rules-read *sm:rule-csv*)
+            violations (sm:validate pts rules))
+      (sm:print-violations violations))))
+
+;; SMIMPORT --- prompt for a CSV, then import.
+(defun c:SMIMPORT (/ path)
+  (setq path (getfiled "Select point CSV" *sm:point-csv* "csv" 0))
+  (if path (sm:import-from path))
   (princ))
 
 ;; SMVALIDATE --- re-run the configured rule table against the in-memory points.
